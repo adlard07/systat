@@ -32,6 +32,16 @@ cargo run --release
 
 Stop it with `x`, `X`, or `Ctrl+C`.
 
+### Prebuilt Executable
+
+A prebuilt x86-64 Linux executable is included at `bin/systate-rust`:
+
+```sh
+./bin/systate-rust
+```
+
+The binary is dynamically linked against glibc. Run it from the project root to use the repository's `Cargo.toml`, or provide a `Cargo.toml` in the working directory for configuration. To build for another architecture or platform, use `cargo build --release`.
+
 ## Configuration
 
 Configuration lives in `Cargo.toml` under `[package.metadata.SYSTATE]`:
