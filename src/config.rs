@@ -19,7 +19,7 @@ impl Config {
     }
 
     fn parse(contents: &str) -> io::Result<Self> {
-        const CONFIG_SECTION: &str = "[package.metadata.rustmon]";
+        const CONFIG_SECTION: &str = "[package.metadata.SYSTATE]";
 
         let mut config = Self::default();
         let mut in_config_section = false;
@@ -84,7 +84,7 @@ mod tests {
 [package]
 name = \"demo\"
 
-[package.metadata.rustmon]
+[package.metadata.SYSTATE]
 write_logs = true
 ";
 
@@ -102,8 +102,8 @@ write_logs = true
 
     #[test]
     fn rejects_invalid_values_in_config_section() {
-        let invalid_value = "[package.metadata.rustmon]\nwrite_logs = yes";
-        let unknown_key = "[package.metadata.rustmon]\nunknown = true";
+        let invalid_value = "[package.metadata.SYSTATE]\nwrite_logs = yes";
+        let unknown_key = "[package.metadata.SYSTATE]\nunknown = true";
 
         assert!(Config::parse(invalid_value).is_err());
         assert!(Config::parse(unknown_key).is_err());

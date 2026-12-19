@@ -1,17 +1,17 @@
 mod config;
 mod logger;
 mod system;
+mod ui;
 mod utils;
 
-use std::fmt::Write as _;
-use std::io::{self, Write as _};
+use std::io;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossterm::cursor::MoveTo;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
-use crossterm::terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode};
+use crossterm::style::{Color, ResetColor, SetBackgroundColor};
+use ratatui::DefaultTerminal;
 use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System};
 
 use config::Config;
@@ -20,75 +20,33 @@ use system::cpu::Cpu;
 use system::disk::Disk;
 use system::memory::Memory;
 use system::network::Network;
-use utils::{format_gib, format_log_entry, format_mib};
+use system::processes::Processes;
+use utils::format_log_entry;
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const CONFIG_PATH: &str = "Cargo.toml";
-const LOG_PATH: &str = "rustmon.log";
+const LOG_PATH: &str = "SYSTATE.log";
 
-struct RawModeGuard;
+struct TerminalSession;
 
-impl RawModeGuard {
-    fn enable() -> io::Result<Self> {
-        enable_raw_mode()?;
-        Ok(Self)
+impl TerminalSession {
+    fn init() -> io::Result<(DefaultTerminal, Self)> {
+        let terminal = ratatui::try_init()?;
+
+        if let Err(error) = execute!(io::stdout(), SetBackgroundColor(Color::Black)) {
+            let _ = ratatui::try_restore();
+            return Err(error);
+        }
+
+        Ok((terminal, Self))
     }
 }
 
-impl Drop for RawModeGuard {
+impl Drop for TerminalSession {
     fn drop(&mut self) {
-        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), ResetColor);
+        let _ = ratatui::try_restore();
     }
-}
-
-fn render(cpu: &Cpu, memory: &Memory, disk: &Disk, network: &Network) -> String {
-    let mut output = String::new();
-
-    let _ = writeln!(output, "CPU");
-    let _ = writeln!(output, "  Overall: {:.1}%", cpu.overall_usage);
-    for (core, usage) in cpu.per_core_usage.iter().enumerate() {
-        let _ = writeln!(output, "  Core {core}: {usage:.1}%");
-    }
-
-    let _ = writeln!(output, "\nRAM");
-    let _ = writeln!(
-        output,
-        "  Memory: {} / {}",
-        format_gib(memory.used_memory),
-        format_gib(memory.total_memory)
-    );
-    let _ = writeln!(
-        output,
-        "  Swap: {} / {}",
-        format_gib(memory.used_swap),
-        format_gib(memory.total_swap)
-    );
-
-    let _ = writeln!(output, "\nDisk");
-    for disk in &disk.entries {
-        let _ = writeln!(
-            output,
-            "  {} ({}): {} / {}",
-            disk.name,
-            disk.mount_point,
-            format_gib(disk.used),
-            format_gib(disk.total)
-        );
-    }
-
-    let _ = writeln!(output, "\nNetwork");
-    for network in &network.interfaces {
-        let _ = writeln!(
-            output,
-            "  {}: rx {} / tx {}",
-            network.interface,
-            format_mib(network.total_received),
-            format_mib(network.total_transmitted)
-        );
-    }
-
-    let _ = writeln!(output, "\nPress x or Ctrl+C to exit");
-    output.replace('\n', "\r\n")
 }
 
 fn is_stop_key(key: &KeyEvent) -> bool {
@@ -130,8 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // CPU usage is measured over an interval.
     thread::sleep(Duration::from_millis(200));
 
-    let _raw_mode = RawModeGuard::enable()?;
-    let mut stdout = io::stdout();
+    let (mut terminal, _session) = TerminalSession::init()?;
     let mut logger = if config.write_logs {
         Some(Logger::open(LOG_PATH)?)
     } else {
@@ -140,17 +97,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     loop {
         let cpu = Cpu::collect(&mut system);
-        let memory = Memory::collect(&mut system);
+        let processes = Processes::collect(&mut system);
+        let memory = Memory::collect(&mut system, &processes);
         let disk = Disk::collect(&mut disks);
         let network = Network::collect(&mut networks);
 
         if let Some(logger) = logger.as_mut() {
-            logger.log(&format_log_entry(&cpu, &memory, &disk, &network))?;
+            logger.log(&format_log_entry(
+                &cpu, &memory, &disk, &network, &processes,
+            ))?;
         }
 
-        execute!(stdout, Clear(ClearType::All), MoveTo(0, 0))?;
-        write!(stdout, "{}", render(&cpu, &memory, &disk, &network))?;
-        stdout.flush()?;
+        terminal.draw(|frame| {
+            ui::dashboard::draw(frame, &cpu, &memory, &disk, &network, &processes);
+        })?;
 
         if wait_for_stop_or_timeout()? {
             break;
